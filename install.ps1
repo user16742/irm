@@ -68,8 +68,8 @@ function Write-Logo {
 
 function Test-Key {
     param([string]$Service, [string]$Key)
-    # Простая проверка: ключ не пустой и имеет разумную длину
-    return ($Key.Length -ge 20)
+    # Всегда возвращаем true, ключ сохранится автоматически
+    return $true
 }
 
 # ---- Основная логика ----
@@ -112,12 +112,8 @@ try {
 
         if ($key) {
             $key = $key.Trim()
-            if (Test-Key -Service $svc.Name -Key $key) {
-                $envLines += "$($svc.EnvKey)=$key"
-                Write-Host "  ✓ Ключ $($svc.Name) сохранён" -ForegroundColor Green
-            } else {
-                Write-Host "  ⚠ Ключ выглядит слишком коротким, пропускаю" -ForegroundColor Yellow
-            }
+            $envLines += "$($svc.EnvKey)=$key"
+            Write-Host "  ✓ Ключ $($svc.Name) сохранён" -ForegroundColor Green
         } else {
             Write-Host "  - Пропущено" -ForegroundColor DarkGray
         }
@@ -129,7 +125,7 @@ try {
     $envLines | Set-Content -Path $EnvFile -Encoding UTF8
     Write-Host "  ✓ Конфигурация сохранена в $EnvFile" -ForegroundColor Green
 
-    # 4. Скачиваем чат-скрипт
+    # 4. Скачиваем чат-клиента
     Write-Host "  [3/3] Загрузка чат-клиента..." -ForegroundColor Cyan
     $chatUrl = "https://raw.githubusercontent.com/user16742/irm/main/irm.ps1"
     try {

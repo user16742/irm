@@ -1,4 +1,4 @@
-﻿# =============================================================================
+# =============================================================================
 #  irm - Free AI Chat Installer
 #  Установщик: собирает API-ключи бесплатных ИИ, создаёт .env и запускает чат
 #  Запуск: irm <URL> | iex
@@ -131,7 +131,7 @@ try {
 
     # 4. Скачиваем чат-скрипт
     Write-Host "  [3/3] Загрузка чат-клиента..." -ForegroundColor Cyan
-    $chatUrl = "https://raw.githubusercontent.com/USERNAME/irm/main/irm.ps1"
+    $chatUrl = "https://raw.githubusercontent.com/user16742/irm/main/irm.ps1"
     try {
         Invoke-WebRequest -Uri $chatUrl -OutFile $ChatScript -UseBasicParsing
         Write-Host "  ✓ Чат-клиент установлен" -ForegroundColor Green

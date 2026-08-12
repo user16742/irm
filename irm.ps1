@@ -1,4 +1,4 @@
-﻿# =============================================================================
+# =============================================================================
 #  irm.ps1 - Free AI Chat Client
 #  Мульти-ИИ чат для кода: автоматически переключается между бесплатными моделями
 #  когда заканчиваются токены/запросы. Панель статуса с прогресс-барами.
@@ -133,7 +133,7 @@ function Invoke-ChatRequest {
 
     $headers = @{ 'Authorization' = "Bearer $key" }
     if ($Model.Provider -eq 'openrouter') {
-        $headers['HTTP-Referer'] = 'https://github.com/USERNAME/irm'
+        $headers['HTTP-Referer'] = 'https://github.com/user16742/irm'
         $headers['X-Title'] = 'irm free AI chat'
     }
 

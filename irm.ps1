@@ -1,13 +1,13 @@
-﻿# =============================================================================
+# =============================================================================
 #  irm.ps1 - Free AI Chat Client
-#  РњСѓР»СЊС‚Рё-РР С‡Р°С‚ РґР»СЏ РєРѕРґР°: Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё РїРµСЂРµРєР»СЋС‡Р°РµС‚СЃСЏ РјРµР¶РґСѓ Р±РµСЃРїР»Р°С‚РЅС‹РјРё РјРѕРґРµР»СЏРјРё
-#  РєРѕРіРґР° Р·Р°РєР°РЅС‡РёРІР°СЋС‚СЃСЏ С‚РѕРєРµРЅС‹/Р·Р°РїСЂРѕСЃС‹. РџР°РЅРµР»СЊ СЃС‚Р°С‚СѓСЃР° СЃ РїСЂРѕРіСЂРµСЃСЃ-Р±Р°СЂР°РјРё.
+#  Мульти-ИИ чат для кода: автоматически переключается между бесплатными моделями
+#  когда заканчиваются токены/запросы. Панель статуса с прогресс-барами.
 # =============================================================================
 param(
     [string]$ConfigPath = ""
 )
 
-# ---- РРЅРёС†РёР°Р»РёР·Р°С†РёСЏ ----
+# ---- Инициализация ----
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
@@ -20,7 +20,7 @@ if ($ConfigPath) {
 }
 $StateFile = Join-Path $IrmDir '.irm_state'
 
-# ---- РҐРµР»РїРµСЂС‹ РґР»СЏ .env ----
+# ---- Хелперы для .env ----
 function Get-EnvValue {
     param([string]$File, [string]$Key)
     if (-not (Test-Path $File)) { return '' }
@@ -29,7 +29,7 @@ function Get-EnvValue {
     return ''
 }
 
-# ---- РџСЂРѕРІР°Р№РґРµСЂС‹ (OpenAI-СЃРѕРІРјРµСЃС‚РёРјС‹Рµ API) ----
+# ---- Провайдеры (OpenAI-совместимые API) ----
 $providers = @{
     'openrouter'  = @{ BaseUrl = 'https://openrouter.ai/api/v1';        EnvKey = 'OPENROUTER_API_KEY' }
     'deepseek'    = @{ BaseUrl = 'https://api.deepseek.com';            EnvKey = 'DEEPSEEK_API_KEY' }
@@ -39,7 +39,7 @@ $providers = @{
     'huggingface' = @{ BaseUrl = 'https://router.huggingface.co/v1';    EnvKey = 'HF_API_KEY' }
 }
 
-# ---- Р РµРµСЃС‚СЂ РјРѕРґРµР»РµР№: РѕС‚СЃРѕСЂС‚РёСЂРѕРІР°РЅС‹ РїРѕ СѓРјРµРЅРёСЋ РїРёСЃР°С‚СЊ РєРѕРґ (Р»СѓС‡С€РёРµ РїРµСЂРІС‹РјРё) ----
+# ---- Реестр моделей: отсортированы по умению писать код (лучшие первыми) ----
 $models = @(
     @{ Name = 'DeepSeek R1';              Provider = 'deepseek';    ModelId = 'deepseek-reasoner';                 Coding = 75;  Tokens = 200000; Requests = 1000 },
     @{ Name = 'Gemini 2.5 Flash';         Provider = 'gemini';      ModelId = 'gemini-2.5-flash';                  Coding = 72;  Tokens = 1000000; Requests = 1500 },
@@ -61,7 +61,7 @@ $models = @(
     @{ Name = 'gpt-oss-20b';              Provider = 'openrouter';  ModelId = 'openai/gpt-oss-20b:free';            Coding = 21;  Tokens = 50000; Requests = 50 }
 )
 
-# ---- РЎРѕСЃС‚РѕСЏРЅРёРµ РёСЃРїРѕР»СЊР·РѕРІР°РЅРёСЏ (СЃС‡С‘С‚С‡РёРєРё С‚РѕРєРµРЅРѕРІ/Р·Р°РїСЂРѕСЃРѕРІ) ----
+# ---- Состояние использования (счётчики токенов/запросов) ----
 $state = @{}
 function Load-State {
     $state.Clear()
@@ -89,7 +89,7 @@ function Add-Counter {
     Save-State
 }
 
-# ---- РџСЂРѕРіСЂРµСЃСЃ-Р±Р°СЂ ----
+# ---- Прогресс-бар ----
 function Get-Bar {
     param([double]$Percent, [int]$Width = 18)
     if ($Percent -lt 0) { $Percent = 0 }
@@ -99,14 +99,14 @@ function Get-Bar {
     return $bar
 }
 
-# ---- РџСЂРѕРІРµСЂРєР° РґРѕСЃС‚СѓРїРЅРѕСЃС‚Рё РјРѕРґРµР»РµР№ ----
+# ---- Проверка доступности моделей ----
 function Get-AvailableModels {
     $result = @()
     foreach ($m in $models) {
         $prov = $providers[$m.Provider]
         $key = Get-EnvValue -File $EnvFile -Key $prov.EnvKey
         if (-not $key) { continue }
-        # РџСЂРѕРІРµСЂСЏРµРј РЅРµ РёСЃС‡РµСЂРїР°РЅ Р»Рё Р»РёРјРёС‚
+        # Проверяем не исчерпан ли лимит
         $usedT = Get-Counter -ModelId $m.ModelId -Type 'TOK'
         $usedR = Get-Counter -ModelId $m.ModelId -Type 'REQ'
         if ($usedT -lt $m.Tokens -and $usedR -lt $m.Requests) {
@@ -116,13 +116,13 @@ function Get-AvailableModels {
     return $result
 }
 
-# ---- РћС‚РїСЂР°РІРєР° Р·Р°РїСЂРѕСЃР° ----
+# ---- Отправка запроса ----
 function Invoke-ChatRequest {
     param($Model, [object[]]$Messages)
 
     $prov = $providers[$Model.Provider]
     $key = Get-EnvValue -File $EnvFile -Key $prov.EnvKey
-    if (-not $key) { throw "РќРµС‚ РєР»СЋС‡Р° РґР»СЏ РїСЂРѕРІР°Р№РґРµСЂР° $($Model.Provider)" }
+    if (-not $key) { throw "Нет ключа для провайдера $($Model.Provider)" }
 
     $uri = "$($prov.BaseUrl)/chat/completions"
     $body = @{
@@ -144,7 +144,7 @@ function Invoke-ChatRequest {
         $statusCode = $null
         if ($_.Exception.Response) { $statusCode = [int]$_.Exception.Response.StatusCode }
         if ($statusCode -eq 429 -or $statusCode -eq 401 -or $statusCode -eq 402 -or $statusCode -eq 403) {
-            # РСЃС‡РµСЂРїР°РЅ Р»РёРјРёС‚ / РЅРµС‚ РґРѕСЃС‚СѓРїР° вЂ” РїРѕРјРµС‡Р°РµРј РјРѕРґРµР»СЊ РєР°Рє РёР·СЂР°СЃС…РѕРґРѕРІР°РЅРЅСѓСЋ
+            # Исчерпан лимит / нет доступа — помечаем модель как израсходованную
             Add-Counter -ModelId $Model.ModelId -Type 'REQ' -Delta $Model.Requests
             throw "LIMIT"
         }
@@ -152,7 +152,7 @@ function Invoke-ChatRequest {
     }
 }
 
-# ---- РџР°РЅРµР»СЊ СЃС‚Р°С‚СѓСЃР° СЃ РїСЂРѕРіСЂРµСЃСЃ-Р±Р°СЂР°РјРё ----
+# ---- Панель статуса с прогресс-барами ----
 function Show-Status {
     param($Current, [object[]]$Available)
 
@@ -169,50 +169,50 @@ function Show-Status {
         $pR = if ($Current.Requests -gt 0) { [Math]::Round($remR / $Current.Requests * 100) } else { 0 }
 
         Write-Host ""
-        Write-Host ("в”Њв”Ђ irm В· С‚РµРєСѓС‰Р°СЏ РјРѕРґРµР»СЊ: {0}  (РєРѕРґРёРЅРі: {1})" -f $Current.Name, $Current.Coding) -ForegroundColor Cyan
-        Write-Host ("в”‚  РўРѕРєРµРЅС‹  [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pT), $remT, $Current.Tokens, $pT) -ForegroundColor Green
-        Write-Host ("в”‚  Р—Р°РїСЂРѕСЃС‹ [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pR), $remR, $Current.Requests, $pR) -ForegroundColor Yellow
-        Write-Host ("в”‚  РњРѕРґРµР»Рё  [{0}] {1,3} РёР· {2} РµС‰С‘ РґРѕСЃС‚СѓРїРЅС‹" -f (Get-Bar $pct), $left, $total) -ForegroundColor Magenta
-        Write-Host "в””в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ" -ForegroundColor DarkGray
+        Write-Host ("┌─ irm · текущая модель: {0}  (кодинг: {1})" -f $Current.Name, $Current.Coding) -ForegroundColor Cyan
+        Write-Host ("│  Токены  [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pT), $remT, $Current.Tokens, $pT) -ForegroundColor Green
+        Write-Host ("│  Запросы [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pR), $remR, $Current.Requests, $pR) -ForegroundColor Yellow
+        Write-Host ("│  Модели  [{0}] {1,3} из {2} ещё доступны" -f (Get-Bar $pct), $left, $total) -ForegroundColor Magenta
+        Write-Host "└────────────────────────────────────────────────────" -ForegroundColor DarkGray
     } else {
-        Write-Host "вљ  РќРµС‚ РґРѕСЃС‚СѓРїРЅС‹С… РјРѕРґРµР»РµР№. РџСЂРѕРІРµСЂСЊС‚Рµ РєР»СЋС‡Рё РІ .env" -ForegroundColor Red
+        Write-Host "⚠ Нет доступных моделей. Проверьте ключи в .env" -ForegroundColor Red
     }
 }
 
-# ---- Р›РѕРіРѕС‚РёРї ----
+# ---- Логотип ----
 function Write-Logo {
     Write-Host ""
-    Write-Host "  в–€в–€в•—в–€в–€в–€в–€в–€в–€в•— в–€в–€в–€в•—   в–€в–€в–€в•—" -ForegroundColor Cyan
-    Write-Host "  в–€в–€в•‘в–€в–€в•”в•ђв•ђв–€в–€в•—в–€в–€в–€в–€в•— в–€в–€в–€в–€в•‘" -ForegroundColor Cyan
-    Write-Host "  в–€в–€в•‘в–€в–€в–€в–€в–€в–€в•”в•ќв–€в–€в•”в–€в–€в–€в–€в•”в–€в–€в•‘" -ForegroundColor Cyan
-    Write-Host "  в–€в–€в•‘в–€в–€в•”в•ђв•ђв–€в–€в•—в–€в–€в•‘в•љв–€в–€в•”в•ќв–€в–€в•‘" -ForegroundColor Cyan
-    Write-Host "  в–€в–€в•‘в–€в–€в•‘  в–€в–€в•‘в–€в–€в•‘ в•љв•ђв•ќ в–€в–€в•‘" -ForegroundColor Cyan
-    Write-Host "  в•љв•ђв•ќв•љв•ђв•ќ  в•љв•ђв•ќв•љв•ђв•ќ     в•љв•ђв•ќ" -ForegroundColor Cyan
-    Write-Host "  Р‘РµСЃРїР»Р°С‚РЅС‹Р№ РјСѓР»СЊС‚Рё-РР С‡Р°С‚ РґР»СЏ РєРѕРґР°" -ForegroundColor Green
-    Write-Host "  РџРµСЂРµРєР»СЋС‡РµРЅРёРµ РјРѕРґРµР»РµР№ вЂ” Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё РїСЂРё РёСЃС‡РµСЂРїР°РЅРёРё Р»РёРјРёС‚Р°" -ForegroundColor DarkGray
-    Write-Host "  Р’РІРµРґРёС‚Рµ 'exit' РёР»Рё 'quit' РґР»СЏ РІС‹С…РѕРґР°" -ForegroundColor DarkGray
+    Write-Host ("  ██╗██████╗ ███╗   ███╗") -ForegroundColor Cyan
+    Write-Host ("  ██║██╔══██╗████╗ ████║") -ForegroundColor Cyan
+    Write-Host ("  ██║██████╔╝██╔████╔██║") -ForegroundColor Cyan
+    Write-Host ("  ██║██╔══██╗██║╚██╔╝██║") -ForegroundColor Cyan
+    Write-Host ("  ██║██║  ██║██║ ╚═╝ ██║") -ForegroundColor Cyan
+    Write-Host ("  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝") -ForegroundColor Cyan
+    Write-Host ("  Бесплатный мульти-ИИ чат для кода") -ForegroundColor Green
+    Write-Host ("  Переключение моделей — автоматически при исчерпании лимита") -ForegroundColor DarkGray
+    Write-Host ("  Введите 'exit' или 'quit' для выхода") -ForegroundColor DarkGray
     Write-Host ""
 }
 
 # =============================================================================
-#  РћРЎРќРћР’РќРћР™ Р¦РРљР›
+#  ОСНОВНОЙ ЦИКЛ
 # =============================================================================
 try {
     Load-State
 
     if (-not (Test-Path $EnvFile)) {
-        Write-Host "Р¤Р°Р№Р» .env РЅРµ РЅР°Р№РґРµРЅ: $EnvFile" -ForegroundColor Red
-        Write-Host "РЎРЅР°С‡Р°Р»Р° Р·Р°РїСѓСЃС‚РёС‚Рµ СѓСЃС‚Р°РЅРѕРІС‰РёРє: irm <URL> | iex" -ForegroundColor Yellow
+        Write-Host "Файл .env не найден: $EnvFile" -ForegroundColor Red
+        Write-Host "Сначала запустите установщик: irm <URL> | iex" -ForegroundColor Yellow
         exit 1
     }
 
     Write-Logo
 
-    # Р”РѕСЃС‚СѓРїРЅС‹Рµ РјРѕРґРµР»Рё (РѕС‚СЃРѕСЂС‚РёСЂРѕРІР°РЅС‹ РїРѕ РєРѕРґРёРЅРіСѓ, Р»СѓС‡С€РёРµ РїРµСЂРІС‹РјРё)
+    # Доступные модели (отсортированы по кодингу, лучшие первыми)
     $available = @(Get-AvailableModels)
     if ($available.Count -eq 0) {
         Show-Status -Current $null -Available @()
-        Write-Host "Р”РѕР±Р°РІСЊС‚Рµ РєР»СЋС‡Рё РІ $EnvFile Рё РїРµСЂРµР·Р°РїСѓСЃС‚РёС‚Рµ." -ForegroundColor Yellow
+        Write-Host "Добавьте ключи в $EnvFile и перезапустите." -ForegroundColor Yellow
         exit 1
     }
 
@@ -220,21 +220,21 @@ try {
     $current = $available[$currentIndex]
 
     Show-Status -Current $current -Available $available
-    Write-Host "РќР°С‡РёРЅР°РµРј СЃ: $($current.Name) ($($current.ModelId))" -ForegroundColor Green
+    Write-Host "Начинаем с: $($current.Name) ($($current.ModelId))" -ForegroundColor Green
     Write-Host ""
 
-    # РСЃС‚РѕСЂРёСЏ РґРёР°Р»РѕРіР°
+    # История диалога
     $messages = @(
-        @{ role = 'system'; content = 'РўС‹ вЂ” РїРѕР»РµР·РЅС‹Р№ Р°СЃСЃРёСЃС‚РµРЅС‚ РґР»СЏ РЅР°РїРёСЃР°РЅРёСЏ РєРѕРґР°. РћС‚РІРµС‡Р°Р№ РєСЂР°С‚РєРѕ, РїСЂРёРІРѕРґРё РіРѕС‚РѕРІС‹Р№ РєРѕРґ, РѕР±СЉСЏСЃРЅСЏР№ С‚РѕР»СЊРєРѕ РІР°Р¶РЅРѕРµ.' }
-    )
+        @{ role = 'system'; content = 'Ты — полезный ассистент для написания кода. Отвечай кратко, приводи готовый код, объясняй только важное.' }
+        )
 
     while ($true) {
-        # РџСЂРѕРІРµСЂРєР° Р»РёРјРёС‚Р° С‚РµРєСѓС‰РµР№ РјРѕРґРµР»Рё РїРµСЂРµРґ Р·Р°РїСЂРѕСЃРѕРј
+        # Проверка лимита текущей модели перед запросом
         $usedT = Get-Counter -ModelId $current.ModelId -Type 'TOK'
         $usedR = Get-Counter -ModelId $current.ModelId -Type 'REQ'
         if ($usedT -ge $current.Tokens -or $usedR -ge $current.Requests) {
-            Write-Host "вљ  Р›РёРјРёС‚ $($current.Name) РёСЃС‡РµСЂРїР°РЅ" -ForegroundColor Yellow
-            # РџРµСЂРµРєР»СЋС‡РµРЅРёРµ РЅР° СЃР»РµРґСѓСЋС‰СѓСЋ РґРѕСЃС‚СѓРїРЅСѓСЋ
+            Write-Host "⚠ Лимит $($current.Name) исчерпан" -ForegroundColor Yellow
+            # Переключение на следующую доступную
             $switched = $false
             for ($i = 0; $i -lt $available.Count; $i++) {
                 if ($available[$i].ModelId -eq $current.ModelId) { continue }
@@ -250,21 +250,21 @@ try {
             if (-not $switched) {
                 $available = @(Get-AvailableModels)
                 if ($available.Count -eq 0) {
-                    Write-Host "Р’СЃРµ Р±РµСЃРїР»Р°С‚РЅС‹Рµ Р»РёРјРёС‚С‹ РёСЃС‡РµСЂРїР°РЅС‹. РџРѕРїСЂРѕР±СѓР№С‚Рµ РїРѕР·Р¶Рµ РёР»Рё РґРѕР±Р°РІСЊС‚Рµ РєР»СЋС‡Рё." -ForegroundColor Red
+                    Write-Host "Все бесплатные лимиты исчерпаны. Попробуйте позже или добавьте ключи." -ForegroundColor Red
                     break
                 }
                 $current = $available[0]
             }
-            Write-Host "  в†’ РџРµСЂРµРєР»СЋС‡РµРЅРѕ РЅР°: $($current.Name)" -ForegroundColor Green
+            Write-Host "  → Переключено на: $($current.Name)" -ForegroundColor Green
             Show-Status -Current $current -Available @(Get-AvailableModels)
             Write-Host ""
         }
 
-        # Р’РІРѕРґ РїРѕР»СЊР·РѕРІР°С‚РµР»СЏ
+        # Ввод пользователя
         try {
-            $userInput = Read-Host "Р’С‹: "
+            $userInput = Read-Host "Вы: "
         } catch {
-            break  # EOF вЂ” РІС‹С…РѕРґРёРј РєРѕСЂСЂРµРєС‚РЅРѕ
+            break  # EOF — выходим корректно
         }
         if ($null -eq $userInput -or $userInput -match '^(exit|quit)$') { break }
         $userInput = $userInput.Trim()
@@ -272,7 +272,7 @@ try {
 
         $messages += @{ role = 'user'; content = $userInput }
 
-        # РћС‚РїСЂР°РІРєР° СЃ Р°РІС‚РѕРїРµСЂРµРєР»СЋС‡РµРЅРёРµРј РїСЂРё РѕС€РёР±РєР°С… Р»РёРјРёС‚Р°
+        # Отправка с автопереключением при ошибках лимита
         $answer = $null
         $attempts = 0
         while ($attempts -lt $available.Count + 1) {
@@ -280,7 +280,7 @@ try {
             try {
                 $resp = Invoke-ChatRequest -Model $current -Messages $messages
 
-                # РЈС‡С‘С‚ С‚РѕРєРµРЅРѕРІ
+                # Учёт токенов
                 if ($resp.usage) {
                     $total = 0
                     if ($null -ne $resp.usage.total_tokens) { $total = [long]$resp.usage.total_tokens }
@@ -298,7 +298,7 @@ try {
                 break
             } catch {
                 if ($_.Exception.Message -eq 'LIMIT') {
-                    Write-Host "вљ  $($current.Name): Р»РёРјРёС‚ РёСЃС‡РµСЂРїР°РЅ, РїРµСЂРµРєР»СЋС‡Р°СЋСЃСЊ..." -ForegroundColor Yellow
+                    Write-Host "⚠ $($current.Name): лимит исчерпан, переключаюсь..." -ForegroundColor Yellow
                     $switched = $false
                     foreach ($cand in $available) {
                         if ($cand.ModelId -eq $current.ModelId) { continue }
@@ -315,11 +315,11 @@ try {
                         if ($available.Count -eq 0) { break }
                         $current = $available[0]
                     }
-                    Write-Host "  в†’ РџРµСЂРµРєР»СЋС‡РµРЅРѕ РЅР°: $($current.Name)" -ForegroundColor Green
+                    Write-Host "  → Переключено на: $($current.Name)" -ForegroundColor Green
                     Show-Status -Current $current -Available @(Get-AvailableModels)
                     continue
                 } else {
-                    Write-Host "вљ  РћС€РёР±РєР° API ($($current.Name)): $($_.Exception.Message)" -ForegroundColor Red
+                    Write-Host "⚠ Ошибка API ($($current.Name)): $($_.Exception.Message)" -ForegroundColor Red
                     $answer = $null
                     break
                 }
@@ -327,26 +327,29 @@ try {
         }
 
         if ($null -eq $answer) {
-            Write-Host "РќРµ СѓРґР°Р»РѕСЃСЊ РїРѕР»СѓС‡РёС‚СЊ РѕС‚РІРµС‚. РџРѕРїСЂРѕР±СѓР№С‚Рµ РµС‰С‘ СЂР°Р·." -ForegroundColor Yellow
+            Write-Host "Не удалось получить ответ. Попробуйте ещё раз." -ForegroundColor Yellow
             continue
         }
 
-        # Р’С‹РІРѕРґ РѕС‚РІРµС‚Р°
+        # Вывод ответа
         Write-Host ""
-        Write-Host "в”Ђв”Ђ $($current.Name) в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ" -ForegroundColor DarkCyan
+        Write-Host ("── $($current.Name) ──────────────────────────────────") -ForegroundColor DarkCyan
         Write-Host $answer -ForegroundColor White
-        Write-Host "в”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђв”Ђ" -ForegroundColor DarkGray
+        Write-Host ("─────────────────────────────────────────────────────") -ForegroundColor DarkGray
 
         $messages += @{ role = 'assistant'; content = $answer }
 
-        # РћР±РЅРѕРІР»РµРЅРёРµ РїР°РЅРµР»Рё СЃС‚Р°С‚СѓСЃР°
+        # Обновление панели статуса
         Show-Status -Current $current -Available @(Get-AvailableModels)
         Write-Host ""
     }
 
-    Write-Host "Р”Рѕ РІСЃС‚СЂРµС‡Рё! РќР°СЃС‚СЂРѕР№РєРё РІ: $EnvFile" -ForegroundColor Gray
+    Write-Host "До встречи! Настройки в: $EnvFile" -ForegroundColor Gray
 
 } catch {
-    Write-Host "РћС€РёР±РєР°: $_" -ForegroundColor Red
+    Write-Host "Ошибка: $_" -ForegroundColor Red
     exit 1
 }
+</final_file_content>
+
+IMPORTANT: For any future changes to this file, use the final_file_content shown above as your reference. This content reflects the current state of the file, including any auto-formatting (e.g., if you used single quotes but the formatter converted them to double quotes). Always base your SEARCH/REPLACE operations on this final version to ensure accuracy.

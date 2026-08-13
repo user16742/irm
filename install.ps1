@@ -66,12 +66,6 @@ function Write-Logo {
     Write-Host ""
 }
 
-function Test-Key {
-    param([string]$Service, [string]$Key)
-    # Всегда возвращаем true, ключ сохранится автоматически
-    return $true
-}
-
 # ---- Основная логика ----
 try {
     Write-Logo

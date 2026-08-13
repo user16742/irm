@@ -169,10 +169,10 @@ function Show-Status {
         $pR = if ($Current.Requests -gt 0) { [Math]::Round($remR / $Current.Requests * 100) } else { 0 }
 
         Write-Host ""
-        Write-Host ("┌─ irm · текущая модель: {0}  (кодинг: {1})" -f $Current.Name, $Current.Coding) -ForegroundColor Cyan
-        Write-Host ("│  Токены  [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pT), $remT, $Current.Tokens, $pT) -ForegroundColor Green
-        Write-Host ("│  Запросы [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pR), $remR, $Current.Requests, $pR) -ForegroundColor Yellow
-        Write-Host ("│  Модели  [{0}] {1,3} из {2} ещё доступны" -f (Get-Bar $pct), $left, $total) -ForegroundColor Magenta
+        Write-Host "┌─ irm · текущая модель: {0}  (кодинг: {1})" -f $Current.Name, $Current.Coding -ForegroundColor Cyan
+        Write-Host "│  Токены  [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pT), $remT, $Current.Tokens, $pT -ForegroundColor Green
+        Write-Host "│  Запросы [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pR), $remR, $Current.Requests, $pR -ForegroundColor Yellow
+        Write-Host "│  Модели  [{0}] {1,3} из {2} ещё доступны" -f (Get-Bar $pct), $left, $total -ForegroundColor Magenta
         Write-Host "└────────────────────────────────────────────────────" -ForegroundColor DarkGray
     } else {
         Write-Host "⚠ Нет доступных моделей. Проверьте ключи в .env" -ForegroundColor Red
@@ -182,15 +182,15 @@ function Show-Status {
 # ---- Логотип ----
 function Write-Logo {
     Write-Host ""
-    Write-Host ("  ██╗██████╗ ███╗   ███╗") -ForegroundColor Cyan
-    Write-Host ("  ██║██╔══██╗████╗ ████║") -ForegroundColor Cyan
-    Write-Host ("  ██║██████╔╝██╔████╔██║") -ForegroundColor Cyan
-    Write-Host ("  ██║██╔══██╗██║╚██╔╝██║") -ForegroundColor Cyan
-    Write-Host ("  ██║██║  ██║██║ ╚═╝ ██║") -ForegroundColor Cyan
-    Write-Host ("  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝") -ForegroundColor Cyan
-    Write-Host ("  Бесплатный мульти-ИИ чат для кода") -ForegroundColor Green
-    Write-Host ("  Переключение моделей — автоматически при исчерпании лимита") -ForegroundColor DarkGray
-    Write-Host ("  Введите 'exit' или 'quit' для выхода") -ForegroundColor DarkGray
+    Write-Host "  ██╗██████╗ ███╗   ███╗" -ForegroundColor Cyan
+    Write-Host "  ██║██╔══██╗████╗ ████║" -ForegroundColor Cyan
+    Write-Host "  ██║██████╔╝██╔████╔██║" -ForegroundColor Cyan
+    Write-Host "  ██║██╔══██╗██║╚██╔╝██║" -ForegroundColor Cyan
+    Write-Host "  ██║██║  ██║██║ ╚═╝ ██║" -ForegroundColor Cyan
+    Write-Host "  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝" -ForegroundColor Cyan
+    Write-Host "  Бесплатный мульти-ИИ чат для кода" -ForegroundColor Green
+    Write-Host "  Переключение моделей — автоматически при исчерпании лимита" -ForegroundColor DarkGray
+    Write-Host "  Введите 'exit' или 'quit' для выхода" -ForegroundColor DarkGray
     Write-Host ""
 }
 
@@ -333,9 +333,9 @@ try {
 
         # Вывод ответа
         Write-Host ""
-        Write-Host ("── $($current.Name) ──────────────────────────────────") -ForegroundColor DarkCyan
+        Write-Host "── $($current.Name) ──────────────────────────────────" -ForegroundColor DarkCyan
         Write-Host $answer -ForegroundColor White
-        Write-Host ("─────────────────────────────────────────────────────") -ForegroundColor DarkGray
+        Write-Host "─────────────────────────────────────────────────────" -ForegroundColor DarkGray
 
         $messages += @{ role = 'assistant'; content = $answer }
 
@@ -350,6 +350,3 @@ try {
     Write-Host "Ошибка: $_" -ForegroundColor Red
     exit 1
 }
-</final_file_content>
-
-IMPORTANT: For any future changes to this file, use the final_file_content shown above as your reference. This content reflects the current state of the file, including any auto-formatting (e.g., if you used single quotes but the formatter converted them to double quotes). Always base your SEARCH/REPLACE operations on this final version to ensure accuracy.

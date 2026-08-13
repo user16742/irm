@@ -1,26 +1,13 @@
-# =============================================================================
-#  irm.ps1 - Free AI Chat Client
-#  Мульти-ИИ чат для кода: автоматически переключается между бесплатными моделями
-#  когда заканчиваются токены/запросы. Панель статуса с прогресс-барами.
-# =============================================================================
-param(
-    [string]$ConfigPath = ""
-)
-
-# ---- Инициализация ----
+# irm.ps1 - Free AI Chat Client
+param([string]$ConfigPath = "")
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
 
 $IrmDir = Join-Path $env:USERPROFILE '.irm'
-if ($ConfigPath) {
-    $EnvFile = $ConfigPath
-} else {
-    $EnvFile = Join-Path $IrmDir '.env'
-}
+if ($ConfigPath) { $EnvFile = $ConfigPath } else { $EnvFile = Join-Path $IrmDir '.env' }
 $StateFile = Join-Path $IrmDir '.irm_state'
 
-# ---- Хелперы для .env ----
 function Get-EnvValue {
     param([string]$File, [string]$Key)
     if (-not (Test-Path $File)) { return '' }
@@ -29,7 +16,6 @@ function Get-EnvValue {
     return ''
 }
 
-# ---- Провайдеры (OpenAI-совместимые API) ----
 $providers = @{
     'openrouter'  = @{ BaseUrl = 'https://openrouter.ai/api/v1';        EnvKey = 'OPENROUTER_API_KEY' }
     'deepseek'    = @{ BaseUrl = 'https://api.deepseek.com';            EnvKey = 'DEEPSEEK_API_KEY' }
@@ -39,7 +25,6 @@ $providers = @{
     'huggingface' = @{ BaseUrl = 'https://router.huggingface.co/v1';    EnvKey = 'HF_API_KEY' }
 }
 
-# ---- Реестр моделей: отсортированы по умению писать код (лучшие первыми) ----
 $models = @(
     @{ Name = 'DeepSeek R1';              Provider = 'deepseek';    ModelId = 'deepseek-reasoner';                 Coding = 75;  Tokens = 200000; Requests = 1000 },
     @{ Name = 'Gemini 2.5 Flash';         Provider = 'gemini';      ModelId = 'gemini-2.5-flash';                  Coding = 72;  Tokens = 1000000; Requests = 1500 },
@@ -61,7 +46,6 @@ $models = @(
     @{ Name = 'gpt-oss-20b';              Provider = 'openrouter';  ModelId = 'openai/gpt-oss-20b:free';            Coding = 21;  Tokens = 50000; Requests = 50 }
 )
 
-# ---- Состояние использования (счётчики токенов/запросов) ----
 $state = @{}
 function Load-State {
     $state.Clear()
@@ -89,7 +73,6 @@ function Add-Counter {
     Save-State
 }
 
-# ---- Прогресс-бар ----
 function Get-Bar {
     param([double]$Percent, [int]$Width = 18)
     if ($Percent -lt 0) { $Percent = 0 }
@@ -99,52 +82,36 @@ function Get-Bar {
     return $bar
 }
 
-# ---- Проверка доступности моделей ----
 function Get-AvailableModels {
     $result = @()
     foreach ($m in $models) {
         $prov = $providers[$m.Provider]
         $key = Get-EnvValue -File $EnvFile -Key $prov.EnvKey
         if (-not $key) { continue }
-        # Проверяем не исчерпан ли лимит
         $usedT = Get-Counter -ModelId $m.ModelId -Type 'TOK'
         $usedR = Get-Counter -ModelId $m.ModelId -Type 'REQ'
-        if ($usedT -lt $m.Tokens -and $usedR -lt $m.Requests) {
-            $result += $m
-        }
+        if ($usedT -lt $m.Tokens -and $usedR -lt $m.Requests) { $result += $m }
     }
     return $result
 }
 
-# ---- Отправка запроса ----
 function Invoke-ChatRequest {
     param($Model, [object[]]$Messages)
-
     $prov = $providers[$Model.Provider]
     $key = Get-EnvValue -File $EnvFile -Key $prov.EnvKey
-    if (-not $key) { throw "Нет ключа для провайдера $($Model.Provider)" }
-
+    if (-not $key) { throw "No key for provider $($Model.Provider)" }
     $uri = "$($prov.BaseUrl)/chat/completions"
-    $body = @{
-        model    = $Model.ModelId
-        messages = $Messages
-        max_tokens = [Math]::Min(4096, [int]($Model.Tokens * 0.2))
-    } | ConvertTo-Json -Depth 8
-
+    $body = @{ model = $Model.ModelId; messages = $Messages; max_tokens = [Math]::Min(4096, [int]($Model.Tokens * 0.2)) } | ConvertTo-Json -Depth 8
     $headers = @{ 'Authorization' = "Bearer $key" }
     if ($Model.Provider -eq 'openrouter') {
         $headers['HTTP-Referer'] = 'https://github.com/user16742/irm'
         $headers['X-Title'] = 'irm free AI chat'
     }
-
-    try {
-        $resp = Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body $body -ContentType 'application/json'
-        return $resp
-    } catch {
+    try { return Invoke-RestMethod -Uri $uri -Method Post -Headers $headers -Body $body -ContentType 'application/json' }
+    catch {
         $statusCode = $null
         if ($_.Exception.Response) { $statusCode = [int]$_.Exception.Response.StatusCode }
         if ($statusCode -eq 429 -or $statusCode -eq 401 -or $statusCode -eq 402 -or $statusCode -eq 403) {
-            # Исчерпан лимит / нет доступа — помечаем модель как израсходованную
             Add-Counter -ModelId $Model.ModelId -Type 'REQ' -Delta $Model.Requests
             throw "LIMIT"
         }
@@ -152,135 +119,87 @@ function Invoke-ChatRequest {
     }
 }
 
-# ---- Панель статуса с прогресс-барами ----
 function Show-Status {
     param($Current, [object[]]$Available)
-
     $total = $models.Count
     $left = $Available.Count
     $pct = if ($total -gt 0) { [Math]::Round($left / $total * 100) } else { 0 }
-
     if ($Current) {
         $usedT = Get-Counter -ModelId $Current.ModelId -Type 'TOK'
         $usedR = Get-Counter -ModelId $Current.ModelId -Type 'REQ'
-        $remT = [Math]::Max(0, $Current.Tokens - $usedT)
-        $remR = [Math]::Max(0, $Current.Requests - $usedR)
-        $pT = if ($Current.Tokens -gt 0) { [Math]::Round($remT / $Current.Tokens * 100) } else { 0 }
-        $pR = if ($Current.Requests -gt 0) { [Math]::Round($remR / $Current.Requests * 100) } else { 0 }
-
+        $remT  = [Math]::Max(0, $Current.Tokens - $usedT)
+        $remR  = [Math]::Max(0, $Current.Requests - $usedR)
+        $pT    = if ($Current.Tokens -gt 0) { [Math]::Round($remT / $Current.Tokens * 100) } else { 0 }
+        $pR    = if ($Current.Requests -gt 0) { [Math]::Round($remR / $Current.Requests * 100) } else { 0 }
         Write-Host ""
-        Write-Host "┌─ irm · текущая модель: {0}  (кодинг: {1})" -f $Current.Name, $Current.Coding -ForegroundColor Cyan
-        Write-Host "│  Токены  [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pT), $remT, $Current.Tokens, $pT -ForegroundColor Green
-        Write-Host "│  Запросы [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pR), $remR, $Current.Requests, $pR -ForegroundColor Yellow
-        Write-Host "│  Модели  [{0}] {1,3} из {2} ещё доступны" -f (Get-Bar $pct), $left, $total -ForegroundColor Magenta
-        Write-Host "└────────────────────────────────────────────────────" -ForegroundColor DarkGray
+        Write-Host ("irm | current: {0}  (coding: {1})" -f $Current.Name, $Current.Coding) -ForegroundColor Cyan
+        Write-Host ("Tokens  [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pT), $remT, $Current.Tokens, $pT) -ForegroundColor Green
+        Write-Host ("Reqs    [{0}] {1,6:N0} / {2,7:N0}  ({3}%)" -f (Get-Bar $pR), $remR, $Current.Requests, $pR) -ForegroundColor Yellow
+        Write-Host ("Models  [{0}] {1,3} from {2} available" -f (Get-Bar $pct), $left, $total) -ForegroundColor Magenta
+        Write-Host ("------------------------------------------------") -ForegroundColor DarkGray
     } else {
-        Write-Host "⚠ Нет доступных моделей. Проверьте ключи в .env" -ForegroundColor Red
+        Write-Host "No available models. Check your API keys in .env" -ForegroundColor Red
     }
 }
 
-# ---- Логотип ----
-function Write-Logo {
-    Write-Host ""
-    Write-Host "  ██╗██████╗ ███╗   ███╗" -ForegroundColor Cyan
-    Write-Host "  ██║██╔══██╗████╗ ████║" -ForegroundColor Cyan
-    Write-Host "  ██║██████╔╝██╔████╔██║" -ForegroundColor Cyan
-    Write-Host "  ██║██╔══██╗██║╚██╔╝██║" -ForegroundColor Cyan
-    Write-Host "  ██║██║  ██║██║ ╚═╝ ██║" -ForegroundColor Cyan
-    Write-Host "  ╚═╝╚═╝  ╚═╝╚═╝     ╚═╝" -ForegroundColor Cyan
-    Write-Host "  Бесплатный мульти-ИИ чат для кода" -ForegroundColor Green
-    Write-Host "  Переключение моделей — автоматически при исчерпании лимита" -ForegroundColor DarkGray
-    Write-Host "  Введите 'exit' или 'quit' для выхода" -ForegroundColor DarkGray
-    Write-Host ""
-}
-
-# =============================================================================
-#  ОСНОВНОЙ ЦИКЛ
-# =============================================================================
+# ---- MAIN ----
 try {
     Load-State
-
     if (-not (Test-Path $EnvFile)) {
-        Write-Host "Файл .env не найден: $EnvFile" -ForegroundColor Red
-        Write-Host "Сначала запустите установщик: irm <URL> | iex" -ForegroundColor Yellow
+        Write-Host "File .env not found: $EnvFile" -ForegroundColor Red
+        Write-Host "Run installer first: irm <URL> | iex" -ForegroundColor Yellow
         exit 1
     }
 
-    Write-Logo
-
-    # Доступные модели (отсортированы по кодингу, лучшие первыми)
-    $available = @(Get-AvailableModels)
-    if ($available.Count -eq 0) {
-        Show-Status -Current $null -Available @()
-        Write-Host "Добавьте ключи в $EnvFile и перезапустите." -ForegroundColor Yellow
-        exit 1
-    }
-
-    $currentIndex = 0
-    $current = $available[$currentIndex]
-
-    Show-Status -Current $current -Available $available
-    Write-Host "Начинаем с: $($current.Name) ($($current.ModelId))" -ForegroundColor Green
+    Write-Host ""
+    Write-Host "  Free multi-AI chat for code" -ForegroundColor Green
+    Write-Host "  ==================================" -ForegroundColor DarkGray
     Write-Host ""
 
-    # История диалога
-    $messages = @(
-        @{ role = 'system'; content = 'Ты — полезный ассистент для написания кода. Отвечай кратко, приводи готовый код, объясняй только важное.' }
-        )
+    $available = @(Get-AvailableModels)
+    if ($available.Count -eq 0) {
+        Write-Host "No API keys found in .env. Run installer first." -ForegroundColor Red
+        exit 1
+    }
+
+    $current = $available[0]
+    Show-Status -Current $current -Available $available
+    Write-Host "Starting with: $($current.Name)" -ForegroundColor Green
+    Write-Host ""
+
+    $messages = @(@{ role = 'system'; content = 'You are a helpful coding assistant. Answer briefly, provide ready code, explain only what is important.' })
 
     while ($true) {
-        # Проверка лимита текущей модели перед запросом
         $usedT = Get-Counter -ModelId $current.ModelId -Type 'TOK'
         $usedR = Get-Counter -ModelId $current.ModelId -Type 'REQ'
         if ($usedT -ge $current.Tokens -or $usedR -ge $current.Requests) {
-            Write-Host "⚠ Лимит $($current.Name) исчерпан" -ForegroundColor Yellow
-            # Переключение на следующую доступную
+            Write-Host "Limit reached for $($current.Name), switching..." -ForegroundColor Yellow
             $switched = $false
-            for ($i = 0; $i -lt $available.Count; $i++) {
-                if ($available[$i].ModelId -eq $current.ModelId) { continue }
-                $cand = $available[$i]
+            foreach ($cand in $available) {
+                if ($cand.ModelId -eq $current.ModelId) { continue }
                 $cUsedT = Get-Counter -ModelId $cand.ModelId -Type 'TOK'
                 $cUsedR = Get-Counter -ModelId $cand.ModelId -Type 'REQ'
-                if ($cUsedT -lt $cand.Tokens -and $cUsedR -lt $cand.Requests) {
-                    $current = $cand
-                    $switched = $true
-                    break
-                }
+                if ($cUsedT -lt $cand.Tokens -and $cUsedR -lt $cand.Requests) { $current = $cand; $switched = $true; break }
             }
-            if (-not $switched) {
-                $available = @(Get-AvailableModels)
-                if ($available.Count -eq 0) {
-                    Write-Host "Все бесплатные лимиты исчерпаны. Попробуйте позже или добавьте ключи." -ForegroundColor Red
-                    break
-                }
-                $current = $available[0]
-            }
-            Write-Host "  → Переключено на: $($current.Name)" -ForegroundColor Green
-            Show-Status -Current $current -Available @(Get-AvailableModels)
+            if (-not $switched) { $available = @(Get-AvailableModels); if ($available.Count -eq 0) { Write-Host "All limits exhausted." -ForegroundColor Red; break }; $current = $available[0] }
+            Write-Host "  Switched to: $($current.Name)" -ForegroundColor Green
+            Show-Status -Current $current -Available $available
             Write-Host ""
         }
 
-        # Ввод пользователя
-        try {
-            $userInput = Read-Host "Вы: "
-        } catch {
-            break  # EOF — выходим корректно
-        }
+        try { $userInput = Read-Host "You: " } catch { break }
         if ($null -eq $userInput -or $userInput -match '^(exit|quit)$') { break }
         $userInput = $userInput.Trim()
         if ([string]::IsNullOrWhiteSpace($userInput)) { continue }
 
         $messages += @{ role = 'user'; content = $userInput }
 
-        # Отправка с автопереключением при ошибках лимита
         $answer = $null
         $attempts = 0
         while ($attempts -lt $available.Count + 1) {
             $attempts++
             try {
                 $resp = Invoke-ChatRequest -Model $current -Messages $messages
-
-                # Учёт токенов
                 if ($resp.usage) {
                     $total = 0
                     if ($null -ne $resp.usage.total_tokens) { $total = [long]$resp.usage.total_tokens }
@@ -293,60 +212,45 @@ try {
                     Add-Counter -ModelId $current.ModelId -Type 'TOK' -Delta $total
                 }
                 Add-Counter -ModelId $current.ModelId -Type 'REQ' -Delta 1
-
                 $answer = $resp.choices[0].message.content
                 break
             } catch {
                 if ($_.Exception.Message -eq 'LIMIT') {
-                    Write-Host "⚠ $($current.Name): лимит исчерпан, переключаюсь..." -ForegroundColor Yellow
+                    Write-Host "  $($current.Name): limit exhausted, switching..." -ForegroundColor Yellow
                     $switched = $false
                     foreach ($cand in $available) {
                         if ($cand.ModelId -eq $current.ModelId) { continue }
                         $cUsedT = Get-Counter -ModelId $cand.ModelId -Type 'TOK'
                         $cUsedR = Get-Counter -ModelId $cand.ModelId -Type 'REQ'
-                        if ($cUsedT -lt $cand.Tokens -and $cUsedR -lt $cand.Requests) {
-                            $current = $cand
-                            $switched = $true
-                            break
-                        }
+                        if ($cUsedT -lt $cand.Tokens -and $cUsedR -lt $cand.Requests) { $current = $cand; $switched = $true; break }
                     }
-                    if (-not $switched) {
-                        $available = @(Get-AvailableModels)
-                        if ($available.Count -eq 0) { break }
-                        $current = $available[0]
-                    }
-                    Write-Host "  → Переключено на: $($current.Name)" -ForegroundColor Green
-                    Show-Status -Current $current -Available @(Get-AvailableModels)
+                    if (-not $switched) { $available = @(Get-AvailableModels); if ($available.Count -eq 0) { break }; $current = $available[0] }
+                    Write-Host "  Switched to: $($current.Name)" -ForegroundColor Green
+                    Show-Status -Current $current -Available $available
                     continue
                 } else {
-                    Write-Host "⚠ Ошибка API ($($current.Name)): $($_.Exception.Message)" -ForegroundColor Red
+                    Write-Host "API error ($($current.Name)): $($_.Exception.Message)" -ForegroundColor Red
                     $answer = $null
                     break
                 }
             }
         }
 
-        if ($null -eq $answer) {
-            Write-Host "Не удалось получить ответ. Попробуйте ещё раз." -ForegroundColor Yellow
-            continue
-        }
+        if ($null -eq $answer) { Write-Host "Failed to get response. Try again." -ForegroundColor Yellow; continue }
 
-        # Вывод ответа
         Write-Host ""
-        Write-Host "── $($current.Name) ──────────────────────────────────" -ForegroundColor DarkCyan
+        Write-Host "-- $($current.Name) --" -ForegroundColor DarkCyan
         Write-Host $answer -ForegroundColor White
-        Write-Host "─────────────────────────────────────────────────────" -ForegroundColor DarkGray
+        Write-Host "--------------------------------" -ForegroundColor DarkGray
 
         $messages += @{ role = 'assistant'; content = $answer }
-
-        # Обновление панели статуса
         Show-Status -Current $current -Available @(Get-AvailableModels)
         Write-Host ""
     }
 
-    Write-Host "До встречи! Настройки в: $EnvFile" -ForegroundColor Gray
+    Write-Host "Done! Config at: $EnvFile" -ForegroundColor Gray
 
 } catch {
-    Write-Host "Ошибка: $_" -ForegroundColor Red
+    Write-Host "Error: $_" -ForegroundColor Red
     exit 1
 }
